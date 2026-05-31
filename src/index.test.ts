@@ -191,4 +191,160 @@ describe("AGONTS SDK Client", () => {
     expect(dataText).toContain("event: text_delta");
     expect(dataText).toContain('data: {"text":"A"}');
   });
+
+  test("should create a sandbox and execute code", async () => {
+    const mockSandbox = { id: "sandbox-uuid" };
+    const mockResult = {
+      stdout: "hello\n",
+      stderr: "",
+      exitCode: 0,
+      files: [],
+    };
+
+    const originalFetch = globalThis.fetch;
+    globalThis.fetch = mock(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const urlString = input.toString();
+      if (urlString === `${baseUrl}/api/v1/sandboxes`) {
+        expect(init?.method).toBe("POST");
+        return new Response(JSON.stringify(mockSandbox), {
+          status: 200,
+          headers: { "Content-Type": "application/json" },
+        });
+      }
+      if (urlString === `${baseUrl}/api/v1/sandboxes/sandbox-uuid/execute`) {
+        expect(init?.method).toBe("POST");
+        expect(JSON.parse(init?.body as string)).toEqual({
+          type: "python",
+          code: "print('hello')",
+        });
+        return new Response(JSON.stringify(mockResult), {
+          status: 200,
+          headers: { "Content-Type": "application/json" },
+        });
+      }
+      return new Response(null, { status: 404 });
+    });
+
+    try {
+      const sandbox = await client.sandboxes.create();
+      expect(sandbox).toEqual(mockSandbox);
+
+      const result = await client.sandboxes.execute(sandbox.id, {
+        type: "python",
+        code: "print('hello')",
+      });
+      expect(result).toEqual(mockResult);
+    } finally {
+      globalThis.fetch = originalFetch;
+    }
+  });
+
+  test("should support all session CRUD and context operations", async () => {
+    const mockSession = { id: "session-uuid", title: "Original" };
+    const mockContext = { foo: "bar" };
+    const mockRun = { run: {}, steps: [] };
+    const mockMessages = [{ id: "msg-1", content: "hey" }];
+    const mockSyncTurn = { userMessage: {}, assistantMessage: "hi" };
+
+    const originalFetch = globalThis.fetch;
+    globalThis.fetch = mock(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = input.toString();
+      const method = init?.method || "GET";
+
+      if (url === `${baseUrl}/api/v1/sessions/session-uuid`) {
+        if (method === "GET") return new Response(JSON.stringify(mockSession));
+        if (method === "PATCH") {
+          expect(JSON.parse(init?.body as string)).toEqual({ title: "New" });
+          return new Response(JSON.stringify({ ...mockSession, title: "New" }));
+        }
+      }
+      if (url === `${baseUrl}/api/v1/sessions/session-uuid/close`) {
+        expect(method).toBe("POST");
+        expect(JSON.parse(init?.body as string)).toEqual({ rating: 5 });
+        return new Response(JSON.stringify(mockSession));
+      }
+      if (url === `${baseUrl}/api/v1/sessions/session-uuid/context`) {
+        if (method === "GET") return new Response(JSON.stringify(mockContext));
+        if (method === "PUT") {
+          expect(JSON.parse(init?.body as string)).toEqual({ foo: "bar" });
+          return new Response(JSON.stringify(mockContext));
+        }
+      }
+      if (url === `${baseUrl}/api/v1/sessions/session-uuid/run`) {
+        expect(method).toBe("GET");
+        return new Response(JSON.stringify(mockRun));
+      }
+      if (url === `${baseUrl}/api/v1/sessions/session-uuid/messages?limit=10`) {
+        expect(method).toBe("GET");
+        return new Response(JSON.stringify(mockMessages));
+      }
+      if (url === `${baseUrl}/api/v1/sessions/session-uuid/messages` && method === "POST") {
+        expect(JSON.parse(init?.body as string)).toEqual({ content: "hey" });
+        return new Response(JSON.stringify(mockSyncTurn));
+      }
+      return new Response(null, { status: 404 });
+    });
+
+    try {
+      const session = await client.sessions.get("session-uuid");
+      expect(session.title).toBe("Original");
+
+      const updated = await client.sessions.update("session-uuid", { title: "New" });
+      expect(updated.title).toBe("New");
+
+      const closed = await client.sessions.close("session-uuid", { rating: 5 });
+      expect(closed).toBeDefined();
+
+      const context = await client.sessions.getContext("session-uuid");
+      expect(context).toEqual(mockContext);
+
+      const updatedContext = await client.sessions.updateContext("session-uuid", { foo: "bar" });
+      expect(updatedContext).toEqual(mockContext);
+
+      const run = await client.sessions.getRun("session-uuid");
+      expect(run).toEqual(mockRun);
+
+      const msgs = await client.sessions.listMessages("session-uuid", { limit: 10 });
+      expect(msgs).toEqual(mockMessages as any);
+
+      const syncResult = await client.sessions.sendMessage("session-uuid", { content: "hey" });
+      expect(syncResult).toEqual(mockSyncTurn as any);
+    } finally {
+      globalThis.fetch = originalFetch;
+    }
+  });
+
+  test("should handle error codes and error formatting", async () => {
+    const originalFetch = globalThis.fetch;
+
+    globalThis.fetch = mock(async () => {
+      return new Response(JSON.stringify({ error: "Invalid payload", code: "INVALID_ERR" }), {
+        status: 400,
+        headers: { "Content-Type": "application/json" },
+      });
+    });
+
+    try {
+      await client.sessions.get("session-uuid");
+      expect().unreachable();
+    } catch (e: any) {
+      expect(e.status).toBe(400);
+      expect(e.message).toBe("Invalid payload");
+      expect(e.code).toBe("INVALID_ERR");
+    }
+
+    globalThis.fetch = mock(async () => {
+      return new Response("Internal Server Error", { status: 500 });
+    });
+
+    try {
+      await client.sessions.get("session-uuid");
+      expect().unreachable();
+    } catch (e: any) {
+      expect(e.status).toBe(500);
+      expect(e.message).toBe("Internal Server Error");
+    }
+
+    globalThis.fetch = originalFetch;
+  });
 });

@@ -2,6 +2,9 @@ import { AgontsStream } from "./stream";
 import type {
   Message,
   MessageCreateOptions,
+  Sandbox,
+  SandboxExecuteOptions,
+  SandboxExecuteResult,
   Session,
   SessionCloseOptions,
   SessionCreateOptions,
@@ -67,8 +70,9 @@ export class Agonts {
       let errCode: string | undefined;
       let errDetails: Record<string, unknown> | undefined;
 
+      const cloned = response.clone();
       try {
-        const errJson = (await response.json()) as {
+        const errJson = (await cloned.json()) as {
           error?: string;
           code?: string;
           details?: Record<string, unknown>;
@@ -78,15 +82,12 @@ export class Agonts {
         errCode = errJson.code;
         errDetails = errJson.details;
       } catch {
-        // Fallback to text
         try {
           const text = await response.text();
           if (text) {
             errMessage = text;
           }
-        } catch {
-          // ignore
-        }
+        } catch {}
       }
 
       throw new AgontsError(errMessage, response.status, errCode, errDetails);
@@ -212,6 +213,17 @@ export class Agonts {
       if (!id) throw new Error("Session ID is required.");
       const response = await this.requestStream(`/sessions/${id}/messages/stream`, "POST", options);
       return new AgontsStream(response);
+    },
+  };
+
+  sandboxes = {
+    create: async (): Promise<Sandbox> => {
+      return this.request<Sandbox>("/sandboxes", "POST");
+    },
+
+    execute: async (id: string, options: SandboxExecuteOptions): Promise<SandboxExecuteResult> => {
+      if (!id) throw new Error("Sandbox ID is required.");
+      return this.request<SandboxExecuteResult>(`/sandboxes/${id}/execute`, "POST", options);
     },
   };
 }

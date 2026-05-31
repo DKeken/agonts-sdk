@@ -135,6 +135,21 @@ export async function POST(req: Request) {
 }
 ```
 
+### Code Sandboxes (Compute Primitives)
+
+Securely execute untrusted Python or Bash scripts inside AGONTS' isolated sandbox containers:
+
+```typescript
+const sandbox = await agonts.sandboxes.create();
+
+const result = await agonts.sandboxes.execute(sandbox.id, {
+  type: "python",
+  code: "print('hello from sandbox')"
+});
+
+console.log(result.stdout);
+```
+
 ---
 
 ## API Reference
@@ -172,6 +187,13 @@ interface AgontsConfig {
   Sends a user message and returns the final assistant reply as JSON.
 * **`sendMessageStream(id: string, options: MessageCreateOptions): Promise<AgontsStream>`**
   Sends a user message and returns an iterable SSE event stream.
+
+### `agonts.sandboxes` Primitives
+
+* **`create(): Promise<Sandbox>`**
+  Spawns a secure container sandbox session.
+* **`execute(id: string, options: SandboxExecuteOptions): Promise<SandboxExecuteResult>`**
+  Executes python or bash code inside the sandbox container and returns stdout, stderr, exit code, and generated files.
 
 ---
 

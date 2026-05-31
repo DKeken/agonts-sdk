@@ -249,3 +249,27 @@ export type ChatStreamEvent =
   | ChatStreamSubagentStartEvent
   | ChatStreamSubagentResultEvent
   | ChatStreamPhaseChangeEvent;
+
+export interface Sandbox {
+  id: string;
+}
+
+export interface SandboxExecuteOptions {
+  type: "python" | "bash";
+  code: string;
+}
+
+export interface SandboxFile {
+  name: string;
+  url: string;
+  id?: string;
+  size?: number;
+  collectionId?: string;
+}
+
+export interface SandboxExecuteResult {
+  stdout: string;
+  stderr: string;
+  exitCode: number;
+  files: SandboxFile[];
+}
