@@ -4,6 +4,8 @@ export class AgontsStream implements AsyncIterable<ChatStreamEvent> {
   private response: Response;
   private accumulatedText = "";
   private isConsumed = false;
+  private isFinished = false;
+  private eventsCache: ChatStreamEvent[] = [];
   private resolveText!: (value: string | PromiseLike<string>) => void;
   private rejectText!: (reason?: unknown) => void;
   private readonly textPromise: Promise<string>;
@@ -22,12 +24,20 @@ export class AgontsStream implements AsyncIterable<ChatStreamEvent> {
   }
 
   async *[Symbol.asyncIterator](): AsyncIterator<ChatStreamEvent> {
+    if (this.isFinished) {
+      for (const event of this.eventsCache) {
+        yield event;
+      }
+      return;
+    }
+
     if (this.isConsumed) {
-      throw new Error("Stream has already been consumed or closed.");
+      throw new Error("Stream is already being consumed.");
     }
     this.isConsumed = true;
 
     if (!this.response.body) {
+      this.isFinished = true;
       this.resolveText("");
       return;
     }
@@ -45,15 +55,27 @@ export class AgontsStream implements AsyncIterable<ChatStreamEvent> {
 
         buffer += decoder.decode(value, { stream: true });
 
-        let boundaryIndex: number;
-        while ((boundaryIndex = buffer.indexOf("\n\n")) !== -1) {
+        while (true) {
+          let boundaryIndex = buffer.indexOf("\n\n");
+          let boundaryLength = 2;
+          const crlfIndex = buffer.indexOf("\r\n\r\n");
+          if (crlfIndex !== -1 && (boundaryIndex === -1 || crlfIndex < boundaryIndex)) {
+            boundaryIndex = crlfIndex;
+            boundaryLength = 4;
+          }
+
+          if (boundaryIndex === -1) {
+            break;
+          }
+
           const block = buffer.slice(0, boundaryIndex).trim();
-          buffer = buffer.slice(boundaryIndex + 2);
+          buffer = buffer.slice(boundaryIndex + boundaryLength);
 
           if (block) {
             const event = this.parseSseBlock(block);
             if (event) {
               this.trackAccumulatedData(event);
+              this.eventsCache.push(event);
               yield event;
             }
           }
@@ -65,10 +87,12 @@ export class AgontsStream implements AsyncIterable<ChatStreamEvent> {
         const event = this.parseSseBlock(remainingBlock);
         if (event) {
           this.trackAccumulatedData(event);
+          this.eventsCache.push(event);
           yield event;
         }
       }
 
+      this.isFinished = true;
       this.resolveText(this.accumulatedText);
     } catch (err) {
       this.rejectText(err);
@@ -115,14 +139,11 @@ export class AgontsStream implements AsyncIterable<ChatStreamEvent> {
   }
 
   private async ensureConsumed(): Promise<void> {
-    if (this.isConsumed) return;
+    if (this.isConsumed || this.isFinished) return;
     try {
       for await (const _ of this) {
-        // Automatically drive the stream iterator
       }
-    } catch {
-      // Rejection is captured in the promise
-    }
+    } catch {}
   }
 
   toTextStreamResponse(init?: ResponseInit): Response {
@@ -194,6 +215,9 @@ export class AgontsStream implements AsyncIterable<ChatStreamEvent> {
 
     const lines = block.split(/\r?\n/);
     for (const line of lines) {
+      if (line.startsWith(":")) {
+        continue;
+      }
       if (line.startsWith("event: ")) {
         eventType = line.slice(7).trim();
       } else if (line.startsWith("data: ")) {

@@ -153,6 +153,12 @@ describe("AGONTS SDK Client", () => {
     const agStream = new AgontsStream(streamResponse);
     const fullText = await agStream.text;
     expect(fullText).toBe("Hello World");
+
+    const replayedText = [];
+    for await (const chunk of agStream.textStream) {
+      replayedText.push(chunk);
+    }
+    expect(replayedText.join("")).toBe("Hello World");
   });
 
   test("should generate correct responses from toTextStreamResponse and toDataStreamResponse", async () => {

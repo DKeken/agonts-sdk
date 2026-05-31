@@ -118,11 +118,17 @@ export class Agonts {
 
     if (!response.ok) {
       let errMessage = `Streaming request failed with status ${response.status}`;
+      const cloned = response.clone();
       try {
-        const errJson = (await response.json()) as { error?: string; message?: string };
+        const errJson = (await cloned.json()) as { error?: string; message?: string };
         errMessage = errJson.error || errJson.message || errMessage;
       } catch {
-        // ignore
+        try {
+          const text = await response.text();
+          if (text) {
+            errMessage = text;
+          }
+        } catch {}
       }
       throw new AgontsError(errMessage, response.status);
     }
